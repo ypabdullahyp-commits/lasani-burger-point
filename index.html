@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="ur-Latn">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Lasani Burger Point, Minchinabad</title>
+<style>
+:root{color-scheme:light dark;--bg:#fff8ec;--card:#fff;--ink:#221a10;--main:#a85a00;--gold:#f2a83b}
+@media(prefers-color-scheme:dark){:root{--bg:#1b1a19;--card:#282624;--ink:#f7efe2}}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 system-ui,sans-serif}
+header{background:#22201e;color:#fff;text-align:center;padding:24px 16px;border-bottom:6px double var(--gold)}
+h1{margin:0;color:var(--gold)}
+main{max-width:640px;margin:auto;padding:16px 16px 90px}
+section{background:var(--card);border-radius:10px;padding:16px;margin-bottom:16px}
+h2{margin:0 0 8px;color:var(--main);text-align:right}
+@media(prefers-color-scheme:dark){h2{color:var(--gold)}}
+button,a.btn{background:var(--main);color:#fff;border:0;border-radius:6px;padding:10px 16px;font:inherit;cursor:pointer;text-decoration:none;display:inline-block;margin:4px 4px 4px 0}
+input{width:100%;box-sizing:border-box;padding:9px;margin:4px 0;font:inherit}
+.item{display:flex;align-items:center;gap:8px;padding:5px 0;border-bottom:1px solid #8884}
+.item b{white-space:nowrap}.item span{flex:1;text-align:right}
+.item button{width:36px;padding:4px 0;margin:0}.item i{width:20px;text-align:center;font-style:normal}
+#status{background:var(--gold);color:#221a10;font-weight:700;text-align:center}
+#bar{position:fixed;bottom:0;left:0;right:0;background:#22201e;padding:8px;text-align:center}
+#bar a{background:#137a3d}
+table{width:100%;border-collapse:collapse}td{padding:6px 0;border-bottom:1px solid #8884;vertical-align:top}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<header><h1>Lasani Burger Point</h1><div>Minchinabad · Home delivery</div><div id="who"></div></header>
+<main>
+<section id="status" hidden></section>
+<div id="menu"></div>
+
+<section>
+  <h2 dir="rtl">آپ کا آرڈر</h2>
+  <input id="name" placeholder="Aap ka naam">
+  <input id="address" placeholder="Delivery address">
+  <button id="login">Google se login</button>
+</section>
+
+<div id="ownerBox" hidden>
+  <section>
+    <h2>Owner panel</h2>
+    <input id="notice" placeholder="Timing ya offer, e.g. 12 PM se 12 AM">
+    <button id="open">Shop open</button>
+    <button id="close">Shop band</button>
+  </section>
+  <section><h2>Orders</h2><input type="date" id="date"><p id="count"></p><table id="list"></table></section>
+</div>
+</main>
+<div id="bar"><a class="btn" id="order" href="https://wa.me/923465823383" target="_blank" rel="noopener">WhatsApp par order karein</a></div>
+
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
+<script>
+// 1) Apni Firebase config yahan paste karein
+const config = { apiKey:"PASTE", authDomain:"PASTE", projectId:"PASTE", appId:"PASTE" };
+// 2) Owner ka Gmail (firestore.rules mein bhi yehi likhein)
+const OWNER = "owner@gmail.com";
+const PHONE = "923465823383";
+// 3) Google Apps Script ka Web app URL (/exec par khatam hota hai)
+const SHEET_URL = "PASTE";
+
+const MENU = {
+ "برگر":[["انڈا شامی برگر",160],["ڈنگ ڈانگ برگر",400],["بیف برگر",430],["چکن بوٹی برگر",270],["زنگر برگر",320],["زنگر بائٹس (250g)",350],["چکن پیٹی برگر",300]],
+ "شوارما":[["سمال شوارما",150],["لارج شوارما",250],["انڈا شوارما سمال",200],["انڈا شوارما لارج",300],["زنگر شوارما لارج",300],["اسپیشل شوارما پلیٹر",700]],
+ "فرائیز":[["زنگر ہوٹ فرائیز",700],["ہاف پلیٹ فرائیز",150],["فل پلیٹ فرائیز",300],["سمال فرائیز",100]],
+ "چکن فرائیڈ رائس":[["رائس ریگولر پلیٹ",250],["رائس ہاف پلیٹ",400],["رائس فل پلیٹ",800]],
+ "فرائیڈ چکن":[["چکن ڈرم اسٹک",170],["چکن ونگز (10 pcs)",500]]
+};
+
+const $ = id => document.getElementById(id);
+const el = (tag, text, parent) => { const e = document.createElement(tag); e.textContent = text; parent.append(e); return e; };
+const today = () => new Date().toLocaleDateString("en-CA",{timeZone:"Asia/Karachi"});
+const cart = {};
+const summary = () => {
+  let total = 0; const lines = [];
+  for (const items of Object.values(MENU)) for (const [n, price] of items) if (cart[n]) {
+    total += cart[n] * price; lines.push(`${cart[n]} x ${n} = Rs.${cart[n] * price}`);
+  }
+  return {total, lines};
+};
+function update() {
+  const {total, lines} = summary();
+  $("order").textContent = total ? `WhatsApp par order karein (Rs.${total})` : "WhatsApp par order karein";
+  $("order").href = `https://wa.me/${PHONE}?text=` + encodeURIComponent(total
+    ? `Assalamu Alaikum, mera order:\n${lines.join("\n")}\nTotal: Rs.${total}\nNaam: ${$("name").value}\nAddress: ${$("address").value}`
+    : "Assalamu Alaikum, mujhe order dena hai.");
+}
+for (const [title, items] of Object.entries(MENU)) {
+  const s = el("section", "", $("menu")); el("h2", title, s).dir = "rtl";
+  for (const [n, price] of items) {
+    const row = el("div", "", s); row.className = "item";
+    const minus = el("button", "−", row), qty = el("i", "0", row), plus = el("button", "+", row);
+    el("b", "Rs." + price, row); el("span", n, row).dir = "rtl";
+    const change = d => { cart[n] = Math.max(0, (cart[n] || 0) + d); qty.textContent = cart[n]; update(); };
+    minus.onclick = () => change(-1); plus.onclick = () => change(1);
+    minus.ariaLabel = n + " kam karein"; plus.ariaLabel = n + " add karein";
+  }
+}
+$("name").oninput = $("address").oninput = update;
+update();
+
+// Har order Google Sheet mein save hota hai
+let lastSent = "";
+$("order").addEventListener("click", e => {
+  const {total, lines} = summary();
+  if (!total) return;
+  const name = $("name").value.trim(), address = $("address").value.trim();
+  if (!name || !address) {
+    e.preventDefault(); e.stopImmediatePropagation();
+    alert("Pehle apna naam aur address likhein.");
+    $(name ? "address" : "name").focus();
+    return;
+  }
+  const body = JSON.stringify({name, address, items: lines.join(", "), total});
+  if (SHEET_URL === "PASTE" || body === lastSent) return;
+  lastSent = body;
+  fetch(SHEET_URL, {method:"POST", mode:"no-cors", keepalive:true, body}).catch(() => lastSent = "");
+});
+
+// Firebase set na ho to bhi menu aur WhatsApp order chalte hain
+if (window.firebase && config.apiKey !== "PASTE") start();
+else $("login").hidden = true;
+
+function start() {
+  firebase.initializeApp(config);
+  const auth = firebase.auth(), db = firebase.firestore();
+  const shop = db.doc("settings/shop");
+  const fail = e => alert("Masla: " + e.message);
+  let user, stop;
+
+  $("login").onclick = () => auth.signInWithPopup(new firebase.auth.GoogleAuthProvider()).catch(fail);
+  shop.onSnapshot(s => {
+    const c = s.data(); if (!c) return;
+    $("status").hidden = false;
+    $("status").textContent = (c.open ? "Shop open hai. " : "Shop abhi band hai. ") + (c.notice || "");
+    $("notice").value = c.notice || "";
+  }, fail);
+  $("order").onclick = () => {
+    const {total, lines} = summary();
+    if (user && total) db.collection("orders").add({uid:user.uid, day:today(), total,
+      items:lines.join(", "), name:$("name").value, address:$("address").value}).catch(fail);
+  };
+  const save = open => shop.set({open, notice:$("notice").value}).catch(fail);
+  $("open").onclick = () => save(true);
+  $("close").onclick = () => save(false);
+
+  const watch = () => {
+    stop?.();
+    stop = db.collection("orders").where("day","==",$("date").value).onSnapshot(s => {
+      $("list").replaceChildren(); let sum = 0;
+      s.forEach(d => {
+        const o = d.data(), row = $("list").insertRow(); sum += o.total;
+        el("td", `${o.name} (${o.address}): ${o.items}`, row); el("td", "Rs." + o.total, row);
+      });
+      $("count").textContent = `Orders: ${s.size}, Total: Rs.${sum}`;
+    }, fail);
+  };
+  auth.onAuthStateChanged(u => {
+    user = u; if (!u) return;
+    $("login").hidden = true;
+    $("who").textContent = "Assalamu Alaikum, " + u.displayName;
+    if (!$("name").value) { $("name").value = u.displayName; update(); }
+    if (u.email === OWNER) { $("ownerBox").hidden = false; $("date").value = today(); $("date").onchange = watch; watch(); }
+  });
+}
+</script>
+</body>
+</html>
